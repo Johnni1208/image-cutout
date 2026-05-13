@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Image Cutout Tool</title>
+<style>
+  :root {
+    --bg: #0f1413;
+    --panel: #181f1d;
+    --panel-2: #222b29;
+    --border: #2c3633;
+    --text: #e8efed;
+    --muted: #8a9491;
+    --accent: #21c16b;
+    --accent-hover: #1aa75b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+  }
+  .view { display: none; height: 100vh; }
+  .view.active { display: flex; }
+
+  /* Upload view */
+  #upload-view { align-items: center; justify-content: center; padding: 24px; }
+  .drop {
+    width: min(560px, 100%);
+    border: 2px dashed var(--border);
+    border-radius: 16px;
+    padding: 64px 24px;
+    text-align: center;
+    background: var(--panel);
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--panel-2); }
+  .drop h1 { margin: 0 0 8px; font-size: 22px; font-weight: 600; }
+  .drop p { margin: 0; color: var(--muted); font-size: 14px; }
+  .drop input { display: none; }
+
+  /* Editor */
+  #editor-view { flex-direction: row; }
+  .stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    overflow: hidden;
+    background:
+      linear-gradient(45deg, #141a18 25%, transparent 25%),
+      linear-gradient(-45deg, #141a18 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #141a18 75%),
+      linear-gradient(-45deg, transparent 75%, #141a18 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  }
+  #canvas-wrap {
+    position: relative;
+    user-select: none;
+    touch-action: none;
+    max-width: 100%;
+    max-height: 100%;
+  }
+  #canvas {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100vh - 48px);
+    box-shadow: 0 8px 40px rgba(0,0,0,.5);
+  }
+
+  /* Sidebar */
+  .sidebar {
+    width: 340px;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sidebar header {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .sidebar header h2 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; color: var(--muted); }
+  .sidebar .body { flex: 1; overflow-y: auto; padding: 16px 20px; }
+  .sidebar .footer { padding: 16px 20px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+
+  button {
+    font: inherit;
+    cursor: pointer;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+    padding: 10px 14px;
+    font-size: 14px;
+    transition: background .15s, border-color .15s;
+  }
+  button:hover { background: #2a3431; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #001412; font-weight: 600; }
+  button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button.ghost { background: transparent; }
+  button.danger { color: #ff6b6b; }
+
+  .cutout-card {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 10px;
+  }
+  .cutout-card.selected { border-color: var(--accent); }
+  .cutout-card .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .cutout-card .row strong { font-size: 13px; }
+  .field { display: grid; grid-template-columns: 56px 1fr 48px; gap: 8px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .field input[type=range] { width: 100%; accent-color: var(--accent); }
+  .field input[type=number] {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 6px;
+    font-size: 12px;
+    width: 100%;
+    text-align: right;
+  }
+  .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 24px 0; }
+</style>
+</head>
+<body>
+
+<div id="upload-view" class="view active">
+  <label class="drop" id="drop">
+    <input type="file" id="file-input" accept="image/*" />
+    <h1>Bild hochladen</h1>
+    <p>Klicken oder Bild hierhin ziehen</p>
+  </label>
+</div>
+
+<div id="editor-view" class="view">
+  <div class="stage">
+    <div id="canvas-wrap">
+      <canvas id="canvas"></canvas>
+    </div>
+  </div>
+  <aside class="sidebar">
+    <header>
+      <h2>Globale Einstellungen</h2>
+    </header>
+    <div id="globals" style="padding: 12px 20px; border-bottom: 1px solid var(--border);">
+      <div class="field">
+        <label>Radius</label>
+        <input type="range" id="g-radius" min="0" max="400" value="40" />
+        <input type="number" id="g-radius-n" min="0" max="2000" value="40" />
+      </div>
+      <div class="field">
+        <label>Fillet</label>
+        <input type="range" id="g-fillet" min="0" max="400" value="92" />
+        <input type="number" id="g-fillet-n" min="0" max="2000" value="92" />
+      </div>
+    </div>
+    <header>
+      <h2>Aussparungen</h2>
+      <button class="ghost" id="add-btn">+ Hinzufügen</button>
+    </header>
+    <div class="body" id="cutout-list">
+      <div class="empty">Noch keine Aussparungen.<br/>Klicke „+ Hinzufügen".</div>
+    </div>
+    <div class="footer">
+      <button id="reset-btn" class="ghost">Neues Bild laden</button>
+      <button id="download-btn" class="primary">Bild herunterladen</button>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const EDGE_TOL = 0.5;
+  const state = {
+    image: null,
+    imageName: 'image.png',
+    cutouts: [],
+    selectedId: null,
+    nextId: 1,
+    radius: 40,
+    fillet: 92,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const uploadView = $('upload-view');
+  const editorView = $('editor-view');
+  const drop = $('drop');
+  const fileInput = $('file-input');
+  const canvas = $('canvas');
+  const ctx = canvas.getContext('2d');
+  const list = $('cutout-list');
+
+  function showEditor() {
+    uploadView.classList.remove('active');
+    editorView.classList.add('active');
+  }
+  function showUpload() {
+    editorView.classList.remove('active');
+    uploadView.classList.add('active');
+  }
+
+  function loadFile(file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    state.imageName = file.name.replace(/\.[^.]+$/, '') + '-cutout.png';
+    const img = new Image();
+    img.onload = () => {
+      state.image = img;
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      state.cutouts = [];
+      state.selectedId = null;
+      addCutout();
+      showEditor();
+      render();
+      renderList();
+    };
+    img.src = URL.createObjectURL(file);
+  }
+
+  fileInput.addEventListener('change', (e) => loadFile(e.target.files[0]));
+  ['dragover','dragenter'].forEach(ev => drop.addEventListener(ev, (e) => {
+    e.preventDefault(); drop.classList.add('over');
+  }));
+  ['dragleave','drop'].forEach(ev => drop.addEventListener(ev, (e) => {
+    e.preventDefault(); drop.classList.remove('over');
+  }));
+  drop.addEventListener('drop', (e) => loadFile(e.dataTransfer.files[0]));
+
+  // Rounded rect path. r can be a number or { tl, tr, br, bl }
+  function roundedRectPath(c, x, y, w, h, r) {
+    const rad = (typeof r === 'number')
+      ? { tl: r, tr: r, br: r, bl: r }
+      : r;
+    const cap = Math.min(w / 2, h / 2);
+    const tl = Math.min(rad.tl, cap);
+    const tr = Math.min(rad.tr, cap);
+    const br = Math.min(rad.br, cap);
+    const bl = Math.min(rad.bl, cap);
+    c.beginPath();
+    c.moveTo(x + tl, y);
+    c.lineTo(x + w - tr, y);
+    if (tr > 0) c.quadraticCurveTo(x + w, y, x + w, y + tr);
+    c.lineTo(x + w, y + h - br);
+    if (br > 0) c.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+    c.lineTo(x + bl, y + h);
+    if (bl > 0) c.quadraticCurveTo(x, y + h, x, y + h - bl);
+    c.lineTo(x, y + tl);
+    if (tl > 0) c.quadraticCurveTo(x, y, x + tl, y);
+    c.closePath();
+  }
+
+  function cutoutCornerRadii(cut) {
+    const W = canvas.width, H = canvas.height;
+    const left   = cut.x <= EDGE_TOL;
+    const right  = cut.x + cut.w >= W - EDGE_TOL;
+    const top    = cut.y <= EDGE_TOL;
+    const bottom = cut.y + cut.h >= H - EDGE_TOL;
+    return {
+      tl: (top !== left)    ? 0 : state.radius,
+      tr: (top !== right)   ? 0 : state.radius,
+      br: (bottom !== right)? 0 : state.radius,
+      bl: (bottom !== left) ? 0 : state.radius,
+    };
+  }
+
+  function drawConcaveFilletErase(c, cornerX, cornerY, signX, signY, R) {
+    const Px = cornerX + signX * R;
+    const Py = cornerY + signY * R;
+    const k = 0.5522847498 * R;
+    c.beginPath();
+    c.moveTo(cornerX, cornerY);
+    c.lineTo(Px, cornerY);
+    c.bezierCurveTo(
+      Px - signX * k, cornerY,
+      cornerX, Py - signY * k,
+      cornerX, Py
+    );
+    c.closePath();
+    c.fill();
+  }
+
+  function applyTransitionFillets(c, cut) {
+    const W = canvas.width, H = canvas.height;
+    const left   = cut.x <= EDGE_TOL;
+    const right  = cut.x + cut.w >= W - EDGE_TOL;
+    const top    = cut.y <= EDGE_TOL;
+    const bottom = cut.y + cut.h >= H - EDGE_TOL;
+
+    if (top && !left)    drawConcaveFilletErase(c, cut.x,        0, -1, +1, state.fillet);
+    if (left && !top)    drawConcaveFilletErase(c, 0,        cut.y, +1, -1, state.fillet);
+    if (top && !right)   drawConcaveFilletErase(c, cut.x+cut.w,   0, +1, +1, state.fillet);
+    if (right && !top)   drawConcaveFilletErase(c, W,        cut.y, -1, -1, state.fillet);
+    if (bottom && !right)drawConcaveFilletErase(c, cut.x+cut.w,   H, +1, -1, state.fillet);
+    if (right && !bottom)drawConcaveFilletErase(c, W,  cut.y+cut.h, -1, +1, state.fillet);
+    if (bottom && !left) drawConcaveFilletErase(c, cut.x,         H, -1, -1, state.fillet);
+    if (left && !bottom) drawConcaveFilletErase(c, 0,  cut.y+cut.h, +1, +1, state.fillet);
+  }
+
+  function render() {
+    if (!state.image) return;
+    const w = canvas.width, h = canvas.height;
+    ctx.save();
+    ctx.clearRect(0, 0, w, h);
+
+    // Outer rounded clip
+    roundedRectPath(ctx, 0, 0, w, h, state.radius);
+    ctx.clip();
+    ctx.drawImage(state.image, 0, 0, w, h);
+
+    // Cutouts: erase rounded rectangles + concave fillets at edge transitions
+    ctx.globalCompositeOperation = 'destination-out';
+    for (const c of state.cutouts) {
+      roundedRectPath(ctx, c.x, c.y, c.w, c.h, cutoutCornerRadii(c));
+      ctx.fill();
+      applyTransitionFillets(ctx, c);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.restore();
+
+    // Outline of selected cutout (drawn after clip, so on top)
+    const sel = state.cutouts.find(c => c.id === state.selectedId);
+    if (sel) {
+      ctx.save();
+      ctx.strokeStyle = '#21c16b';
+      ctx.lineWidth = Math.max(2, canvas.width / 600);
+      ctx.setLineDash([8, 6]);
+      roundedRectPath(ctx, sel.x, sel.y, sel.w, sel.h, cutoutCornerRadii(sel));
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function addCutout() {
+    const w = Math.round(canvas.width * 0.22);
+    const h = Math.round(canvas.height * 0.18);
+    const c = {
+      id: state.nextId++,
+      x: Math.round((canvas.width - w) / 2),
+      y: Math.round((canvas.height - h) / 2),
+      w, h,
+    };
+    state.cutouts.push(c);
+    state.selectedId = c.id;
+    render();
+    renderList();
+  }
+
+  function removeCutout(id) {
+    state.cutouts = state.cutouts.filter(c => c.id !== id);
+    if (state.selectedId === id) state.selectedId = state.cutouts[0]?.id ?? null;
+    render();
+    renderList();
+  }
+
+  function renderList() {
+    list.innerHTML = '';
+    if (state.cutouts.length === 0) {
+      list.innerHTML = '<div class="empty">Noch keine Aussparungen.<br/>Klicke „+ Hinzufügen".</div>';
+      return;
+    }
+    state.cutouts.forEach((c, i) => {
+      const card = document.createElement('div');
+      card.className = 'cutout-card' + (c.id === state.selectedId ? ' selected' : '');
+      card.innerHTML = `
+        <div class="row">
+          <strong>Aussparung ${i + 1}</strong>
+          <button class="ghost danger" data-act="del">Entfernen</button>
+        </div>
+        ${field('X',      'x', c.x, 0, canvas.width)}
+        ${field('Y',      'y', c.y, 0, canvas.height)}
+        ${field('Breite', 'w', c.w, 10, canvas.width)}
+        ${field('Höhe',   'h', c.h, 10, canvas.height)}
+      `;
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('input,button')) return;
+        state.selectedId = c.id;
+        render();
+        renderList();
+      });
+      card.querySelector('[data-act=del]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeCutout(c.id);
+      });
+      card.querySelectorAll('input').forEach(inp => {
+        inp.addEventListener('input', (e) => {
+          const key = e.target.dataset.key;
+          const val = clamp(parseInt(e.target.value, 10) || 0, 0, 100000);
+          c[key] = val;
+          // sync sibling input
+          card.querySelectorAll(`input[data-key="${key}"]`).forEach(o => { if (o !== e.target) o.value = val; });
+          render();
+        });
+      });
+      list.appendChild(card);
+    });
+  }
+
+  function field(label, key, value, min, max) {
+    return `
+      <div class="field">
+        <label>${label}</label>
+        <input type="range" data-key="${key}" min="${min}" max="${max}" value="${value}" />
+        <input type="number" data-key="${key}" min="${min}" max="${max}" value="${value}" />
+      </div>
+    `;
+  }
+
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  // Canvas dragging
+  let drag = null;
+  function canvasToImage(e) {
+    const rect = canvas.getBoundingClientRect();
+    const sx = canvas.width / rect.width;
+    const sy = canvas.height / rect.height;
+    return {
+      x: (e.clientX - rect.left) * sx,
+      y: (e.clientY - rect.top) * sy,
+    };
+  }
+  function hit(p) {
+    // topmost first
+    for (let i = state.cutouts.length - 1; i >= 0; i--) {
+      const c = state.cutouts[i];
+      if (p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h) return c;
+    }
+    return null;
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    const p = canvasToImage(e);
+    const c = hit(p);
+    if (c) {
+      state.selectedId = c.id;
+      drag = { id: c.id, dx: p.x - c.x, dy: p.y - c.y };
+      canvas.setPointerCapture(e.pointerId);
+      render();
+      renderList();
+    } else {
+      state.selectedId = null;
+      render();
+      renderList();
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const p = canvasToImage(e);
+    const c = state.cutouts.find(x => x.id === drag.id);
+    if (!c) return;
+    c.x = Math.round(clamp(p.x - drag.dx, 0, canvas.width - c.w));
+    c.y = Math.round(clamp(p.y - drag.dy, 0, canvas.height - c.h));
+    render();
+    renderList();
+  });
+  canvas.addEventListener('pointerup', () => { drag = null; });
+  canvas.addEventListener('pointercancel', () => { drag = null; });
+
+  // Global sliders
+  function bindGlobal(key, rangeId, numId) {
+    const range = $(rangeId);
+    const num = $(numId);
+    range.value = state[key];
+    num.value = state[key];
+    const onChange = (e) => {
+      const val = clamp(parseInt(e.target.value, 10) || 0, 0, 2000);
+      state[key] = val;
+      range.value = Math.min(val, parseInt(range.max, 10));
+      num.value = val;
+      render();
+    };
+    range.addEventListener('input', onChange);
+    num.addEventListener('input', onChange);
+  }
+  bindGlobal('radius', 'g-radius', 'g-radius-n');
+  bindGlobal('fillet', 'g-fillet', 'g-fillet-n');
+
+  // Buttons
+  $('add-btn').addEventListener('click', addCutout);
+  $('reset-btn').addEventListener('click', () => {
+    fileInput.value = '';
+    state.image = null;
+    state.cutouts = [];
+    showUpload();
+  });
+  $('download-btn').addEventListener('click', () => {
+    canvas.toBlob((blob) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = state.imageName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }, 'image/png');
+  });
+
+  // Keyboard: delete selected, arrow nudge
+  window.addEventListener('keydown', (e) => {
+    if (!state.selectedId) return;
+    const c = state.cutouts.find(x => x.id === state.selectedId);
+    if (!c) return;
+    const step = e.shiftKey ? 10 : 1;
+    if (e.key === 'Backspace' || e.key === 'Delete') { removeCutout(c.id); e.preventDefault(); }
+    else if (e.key === 'ArrowLeft')  { c.x = clamp(c.x - step, 0, canvas.width - c.w); render(); renderList(); }
+    else if (e.key === 'ArrowRight') { c.x = clamp(c.x + step, 0, canvas.width - c.w); render(); renderList(); }
+    else if (e.key === 'ArrowUp')    { c.y = clamp(c.y - step, 0, canvas.height - c.h); render(); renderList(); }
+    else if (e.key === 'ArrowDown')  { c.y = clamp(c.y + step, 0, canvas.height - c.h); render(); renderList(); }
+  });
+})();
+</script>
+</body>
+</html>
